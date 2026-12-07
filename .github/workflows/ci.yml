@@ -1,0 +1,155 @@
+# PR-flödet: jobbet `changes` avgör vad som körs; `ci-ok` är det enda statuskravet. Inom ~8 Actions-minuter per PR,
+# plus instrumenttesterna bara när PR:en rör Firestore-koden eller kontraktet de testar. Kodstilen (spotless) körs
+# lokalt före push, inte här.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read # dorny/paths-filter läser PR:ens ändrade filer
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.decide.outputs.android }}
+      node: ${{ steps.decide.outputs.node }}
+      instrumented: ${{ steps.decide.outputs.instrumented }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ändrade sökvägar
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          filters: |
+            android:
+              - 'android/**'
+              - '.github/**'
+            node:
+              - 'web/**'
+              - 'tools/**'
+              - 'emulator/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - '.github/**'
+            instrumented:
+              - 'android/db-firestore/src/main/**'
+              - 'android/db-firestore/src/androidTest/**'
+              - 'android/db-firestore/build.gradle.kts'
+              - 'android/db-testing/src/main/kotlin/se/kodhast/db/testing/CollectionContract.kt'
+              - 'android/db-testing/src/main/kotlin/se/kodhast/db/testing/ContractModels.kt'
+              - 'android/gradle/libs.versions.toml'
+              - 'emulator/**'
+              - '.github/workflows/instrumented.yml'
+
+      - name: Vad körs
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          ANDROID: ${{ steps.filter.outputs.android }}
+          NODE: ${{ steps.filter.outputs.node }}
+          INSTRUMENTED: ${{ steps.filter.outputs.instrumented }}
+        run: |
+          set -euo pipefail
+          # Instrumenttesterna (Android-emulator) bara i PR:er som rör koden de testar – på main har PR:en redan kört dem.
+          if [ "$EVENT" != "pull_request" ]; then
+            android=true; node=true; instrumented=false
+          else
+            android="${ANDROID:-false}"; node="${NODE:-false}"; instrumented="${INSTRUMENTED:-false}"
+          fi
+          {
+            echo "android=$android"
+            echo "node=$node"
+            echo "instrumented=$instrumented"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Vad körs ($EVENT)"
+            echo "| Del | Körs |"
+            echo "|---|---|"
+            echo "| Android: enhetstester, \`cpdCheck\`, bygge av instrumenttesterna | $android |"
+            echo "| Webb och verktyg: typkontroll, enhetstester, tester mot Firebase-emulatorn | $node |"
+            echo "| Kontraktstestet på Android-emulator mot Firebase-emulatorn | $instrumented |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  android:
+    name: android
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-android
+
+      - name: Testa, leta kopierad kod och bygg bibliotek och instrumenttester
+        run: ./gradlew --configuration-cache --continue test cpdCheck assembleRelease assembleDebugAndroidTest
+
+      - name: Testrapporter
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testrapporter
+          path: |
+            android/*/build/reports/tests/
+            android/build/reports/cpd/
+          retention-days: 7
+
+  node:
+    name: node
+    needs: changes
+    if: needs.changes.outputs.node == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-node
+
+      - name: Typkontroll
+        run: npm run check
+
+      - name: Enhetstester
+        run: npm test
+
+      - name: Tester mot Firebase-emulatorn (namngiven databas)
+        run: npm run test:emulator
+
+  instrumented:
+    needs: changes
+    if: needs.changes.outputs.instrumented == 'true'
+    uses: ./.github/workflows/instrumented.yml
+
+  ci-ok:
+    name: ci-ok
+    needs: [changes, android, node, instrumented]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Alla körda jobb gröna
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Resultat: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::Ett jobb blev $r"; exit 1 ;;
+            esac
+          done

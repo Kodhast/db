@@ -1,0 +1,63 @@
+# Publicerar db-core, db-firestore och db-testing till GitHub Packages när en tagg v<version> pushas, eller manuellt
+# (Actions → Publicera → Run workflow på main), som då skapar taggen själv. Taggen måste stämma med version i
+# android/gradle.properties och package.json. Webbpaketet och kodhast-db hämtas från taggen som git-beroende
+# (github:Kodhast/db#v<version>), som web-ui. Testerna har redan körts i PR:en.
+name: Publicera
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-android
+
+      - name: Taggen stämmer med versionerna
+        run: |
+          set -euo pipefail
+          version="$(grep -E '^version=' android/gradle.properties | cut -d= -f2)"
+          npm_version="$(node -p "require('./package.json').version")"
+          if [ "$version" != "$npm_version" ]; then
+            echo "::error::android/gradle.properties ($version) och package.json ($npm_version) har olika versioner"
+            exit 1
+          fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF_NAME" != "main" ]; then
+              echo "::error::Kör publiceringen på main, inte $GITHUB_REF_NAME"
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "v$version" >/dev/null; then
+              echo "::error::v$version finns redan – höj versionen"
+              exit 1
+            fi
+          elif [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Taggen $GITHUB_REF_NAME stämmer inte med version=$version"
+            exit 1
+          fi
+
+      - name: Publicera till GitHub Packages
+        working-directory: android
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew --no-configuration-cache publishAllPublicationsToGitHubPackagesRepository
+
+      - name: Tagga versionen
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"

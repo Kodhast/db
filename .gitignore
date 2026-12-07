@@ -1,0 +1,5 @@
+node_modules/
+*.log
+# Exporter innehåller persondata
+*.export.json
+backup.json

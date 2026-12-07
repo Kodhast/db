@@ -1,0 +1,47 @@
+{
+  "name": "@kodhast/db",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kodhästs delade databaskod: webbpaketet (Firestore från TypeScript) och kodhast-db (verktygen). Android-delen ligger i android/.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    "./web": "./web/src/index.ts",
+    "./tools": "./tools/index.mjs"
+  },
+  "bin": {
+    "kodhast-db": "./tools/bin/kodhast-db.mjs"
+  },
+  "files": [
+    "web/src",
+    "tools/index.mjs",
+    "tools/lib",
+    "tools/bin"
+  ],
+  "scripts": {
+    "check": "tsc -p web",
+    "test": "node --test 'tools/test/*.test.mjs' 'web/test/*.test.ts'",
+    "test:emulator": "firebase emulators:exec --config emulator/firebase.json --only firestore,auth --project demo-db \"node --test --test-concurrency=1 'tools/test/emulator/*.test.mjs' 'web/test/emulator/*.test.ts'\""
+  },
+  "peerDependencies": {
+    "firebase": ">=12",
+    "firebase-admin": ">=13"
+  },
+  "peerDependenciesMeta": {
+    "firebase": {
+      "optional": true
+    },
+    "firebase-admin": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "firebase": "13.4.0",
+    "firebase-admin": "14.5.1",
+    "firebase-tools": "15.38.1",
+    "typescript": "^5.9.3"
+  }
+}

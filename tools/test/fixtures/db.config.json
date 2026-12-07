@@ -1,0 +1,11 @@
+{
+  "projectId": "demo-db",
+  "databaseId": "testdb",
+  "schema": { "currentVersion": 2 },
+  "collections": [
+    { "name": "funds", "path": "users/{uid}/funds" },
+    { "name": "transactions", "path": "users/{uid}/transactions" },
+    { "name": "episodes", "path": "users/{uid}/episodes" },
+    { "name": "checkins", "path": "users/{uid}/episodes/{eid}/checkins" }
+  ]
+}

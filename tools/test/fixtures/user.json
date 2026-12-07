@@ -1,0 +1,27 @@
+{
+  "exportedAt": "2026-12-01T00:00:00.000Z",
+  "schemaVersion": 1,
+  "documents": [
+    {
+      "path": "users/uid-test",
+      "data": {
+        "schemaVersion": 1,
+        "createdAt": { "__ts": "2026-09-01T08:15:30.123456000Z" },
+        "framtidaFält": { "okänd": true, "andel": 0.25, "lista": [1, "två", null] },
+        "skyddad": { "__map": { "__ts": "inte en tid" } },
+        "liten": 1.5e-7
+      }
+    },
+    { "path": "users/uid-test/funds/f1", "data": { "name": "Globalfond A", "isin": "SE0000000001", "units": 12.5, "watched": true } },
+    { "path": "users/uid-test/funds/f2", "data": { "name": "Räntefond B", "isin": null, "tags": ["ränta", "kort"] } },
+    {
+      "path": "users/uid-test/transactions/4503599627370495",
+      "data": { "fundId": "f1", "kind": "buy", "amount": 1000, "date": "2026-11-28", "at": { "__ts": "2026-11-28T09:00:00.000000000Z" } }
+    },
+    { "path": "users/uid-test/transactions/t2", "data": { "fundId": "f2", "kind": "sell", "amount": -250.75, "fee": { "amount": 0, "currency": "SEK" } } },
+    { "path": "users/uid-test/episodes/e1", "data": { "name": "Period 1", "from": "2026-10-01" } },
+    { "path": "users/uid-test/episodes/e1/checkins/c1", "data": { "score": 3 } },
+    { "path": "users/uid-test/episodes/e1/checkins/c2", "data": { "score": 0, "note": "" } },
+    { "path": "users/uid-test/episodes/utan-dokument/checkins/c3", "data": { "score": 1 } }
+  ]
+}

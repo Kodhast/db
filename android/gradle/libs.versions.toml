@@ -1,0 +1,40 @@
+# Alla versioner på ett ställe – i takt med apparna (Fonder, Dagboken, ReseApoteket): samma Kotlin, AGP,
+# coroutines och Firebase-BoM som deras gradle/libs.versions.toml, så att appen får en version av varje på klassvägen.
+
+[versions]
+agp                      = "9.5.2"
+kotlin                   = "2.4.21"
+kotlinxCoroutines        = "1.11.0"
+kotlinxDatetime          = "0.8.0"
+firebaseBom              = "35.2.0"
+junit                    = "4.13.2"
+turbine                  = "1.2.1"
+robolectric              = "4.18.1"
+androidxTestRunner       = "1.7.0"
+androidxTestExtJunit     = "1.3.0"
+pmd                      = "7.29.0"
+spotless                 = "8.11.0"
+ktlint                   = "1.8.0"
+
+[libraries]
+kotlinx-coroutines-core               = { group = "org.jetbrains.kotlinx",       name = "kotlinx-coroutines-core",           version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-play-services      = { group = "org.jetbrains.kotlinx",       name = "kotlinx-coroutines-play-services",  version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-test               = { group = "org.jetbrains.kotlinx",       name = "kotlinx-coroutines-test",           version.ref = "kotlinxCoroutines" }
+kotlinx-datetime                      = { group = "org.jetbrains.kotlinx",       name = "kotlinx-datetime",                  version.ref = "kotlinxDatetime" }
+firebase-bom                          = { group = "com.google.firebase",         name = "firebase-bom",                      version.ref = "firebaseBom" }
+firebase-firestore                    = { group = "com.google.firebase",         name = "firebase-firestore" }
+firebase-auth                         = { group = "com.google.firebase",         name = "firebase-auth" }
+junit                                 = { group = "junit",                       name = "junit",                             version.ref = "junit" }
+turbine                               = { group = "app.cash.turbine",            name = "turbine",                           version.ref = "turbine" }
+robolectric                           = { group = "org.robolectric",             name = "robolectric",                       version.ref = "robolectric" }
+kotlin-test                           = { group = "org.jetbrains.kotlin",        name = "kotlin-test",                       version.ref = "kotlin" }
+androidx-test-runner                  = { group = "androidx.test",               name = "runner",                            version.ref = "androidxTestRunner" }
+androidx-test-ext-junit               = { group = "androidx.test.ext",           name = "junit",                             version.ref = "androidxTestExtJunit" }
+# Copy-paste-detektor (cpdCheck i rotens build.gradle.kts)
+pmd-cli                               = { group = "net.sourceforge.pmd",         name = "pmd-cli",                           version.ref = "pmd" }
+pmd-kotlin                            = { group = "net.sourceforge.pmd",         name = "pmd-kotlin",                        version.ref = "pmd" }
+
+[plugins]
+android-library      = { id = "com.android.library",                       version.ref = "agp" }
+kotlin-jvm           = { id = "org.jetbrains.kotlin.jvm",                  version.ref = "kotlin" }
+spotless             = { id = "com.diffplug.spotless",                     version.ref = "spotless" }
