@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.rules.ExternalResource
 import se.kodhast.db.data.CallBrake
 import se.kodhast.db.data.EntityCollection
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.schema.DbPaths
 import se.kodhast.db.schema.DocCodec
 import se.kodhast.db.schema.Identified
@@ -124,5 +125,5 @@ class FirebaseEmulator : ExternalResource() {
 class EmulatorUser(val uid: String, val firestore: FirestoreInstance) {
     val db get() = firestore.db
 
-    fun <T : Identified> collection(scope: TestUserScope, codec: DocCodec<T>, name: String, path: (uid: String?) -> String, clock: FixedClock, brake: CallBrake?): EntityCollection<T> = FirestoreCollection(firestore, scope, FirebaseEmulator.sync(), clock, codec, name, path, TEST_SCHEMA, testCoverage(MemoryDayMarks(), clock), brake)
+    fun <T : Identified> collection(scope: TestUserScope, codec: DocCodec<T>, name: String, path: (uid: String?) -> String, clock: FixedClock, brake: CallBrake?, listLimit: ListLimit = ListLimit()): EntityCollection<T> = FirestoreCollection(firestore, scope, FirebaseEmulator.sync(), clock, codec, name, path, TEST_SCHEMA, testCoverage(MemoryDayMarks(), clock), brake, listLimit = listLimit)
 }

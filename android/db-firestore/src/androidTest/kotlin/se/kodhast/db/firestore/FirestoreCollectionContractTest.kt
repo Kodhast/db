@@ -7,6 +7,7 @@ import kotlinx.coroutines.tasks.await
 import org.junit.Rule
 import org.junit.runner.RunWith
 import se.kodhast.db.data.CallBrake
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.schema.Doc
 import se.kodhast.db.schema.DocCodec
 import se.kodhast.db.schema.Identified
@@ -34,7 +35,7 @@ class FirestoreCollectionContractTest : CollectionContract() {
             override val uid = user.uid
             override val now = clock.instant
 
-            override fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake?) = user.collection(scope, codec, name, path, clock, brake)
+            override fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake?, listLimit: ListLimit?) = user.collection(scope, codec, name, path, clock, brake, listLimit ?: ListLimit())
 
             override suspend fun writeRaw(path: String, id: String, doc: Doc) {
                 user.db.collection(path).document(id).set(toFirestore(doc)).await()

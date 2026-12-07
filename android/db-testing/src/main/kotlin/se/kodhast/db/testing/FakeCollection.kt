@@ -24,6 +24,7 @@ import se.kodhast.db.data.EntityCollection
 import se.kodhast.db.data.FieldMerge
 import se.kodhast.db.data.FieldPath
 import se.kodhast.db.data.HistoryCoverage
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.data.MoveOutcome
 import se.kodhast.db.data.PendingCommits
 import se.kodhast.db.data.SERVER_WAIT
@@ -95,6 +96,9 @@ class FakeStore {
 
     /** Spärren mot för många anrop, delad av samlingarna som appens ([CallBrake]); `null` = ingen. */
     @Volatile var brake: CallBrake? = null
+
+    /** Listgränsen, delad av samlingarna som appens ([ListLimit]): ett listsvar kapas vid den, i id-ordning som Firestore. */
+    @Volatile var listLimit: ListLimit = ListLimit()
 
     /**
      * Dokumenten (id:n per sökväg) som enhetens cache känner till – allt appen skrivit och allt som lästs från servern
@@ -273,7 +277,7 @@ class FakeCollection<T : Identified>(
 
     override suspend fun get(id: String) = run { path().let { p -> served(p, store.read(p, id)?.let { mapOf(id to it) }.orEmpty())[id]?.let { decode(id, it) } } }
 
-    override suspend fun getAll() = run { path().let { p -> served(p, store.documents.value[p].orEmpty()).map { (id, doc) -> decode(id, doc) } } }
+    override suspend fun getAll() = run { path().let { p -> limited(served(p, store.documents.value[p].orEmpty())).map { (id, doc) -> decode(id, doc) } } }
 
     override suspend fun upsert(item: T) = write { store.set(path(), item.id, encode(item), merge = true) }
 
@@ -382,7 +386,15 @@ class FakeCollection<T : Identified>(
 
     private fun encode(item: T) = prepareForWrite(codec.encode(item), clock.now())
 
-    private fun decodeList(docs: Map<String, Doc>) = sortForList(docs.map { (id, doc) -> decode(id, doc) })
+    private fun decodeList(docs: Map<String, Doc>) = sortForList(limited(docs).map { (id, doc) -> decode(id, doc) })
+
+    /** Som en fråga med `limit`: högst [ListLimit.max] dokument i id-ordning; ett svar vid gränsen noteras. */
+    private fun limited(docs: Map<String, Doc>): Map<String, Doc> {
+        val limit = store.listLimit
+        val kept = if (docs.size > limit.max) docs.toSortedMap().entries.take(limit.max).associate { it.key to it.value } else docs
+        limit.record(name, kept.size)
+        return kept
+    }
 
     private fun decode(id: String, doc: Doc) = readDocument(codec, name, scope.currentVersion(), id, doc, schema)
 

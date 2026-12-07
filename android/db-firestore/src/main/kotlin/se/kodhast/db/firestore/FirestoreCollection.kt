@@ -36,6 +36,7 @@ import se.kodhast.db.data.EntityCollection
 import se.kodhast.db.data.FieldMerge
 import se.kodhast.db.data.FieldPath
 import se.kodhast.db.data.HistoryCoverage
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.data.MoveOutcome
 import se.kodhast.db.data.PendingCommits
 import se.kodhast.db.data.SERVER_WAIT
@@ -69,6 +70,9 @@ import se.kodhast.db.schema.encodeDate
  *
  * [brake] räknar läsningar från servern och skrivningar; när den löst ut stängs lyssnarna och varje anrop ger
  * [DataError.TooManyCalls]. [coverage] behövs bara för [observeHistory] – en app utan historikläge utelämnar den.
+ *
+ * Varje fråga på samlingen har gränsen [listLimit] (rules nekar en listfråga utan); ett svar som når den syns i
+ * [ListLimit.reached] i stället för att appen tyst visar för lite.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FirestoreCollection<T : Identified>(
@@ -86,14 +90,16 @@ class FirestoreCollection<T : Identified>(
     /** Spärren mot för många anrop – en för appen, delad av alla samlingar; `null` = ingen spärr. */
     private val brake: CallBrake? = null,
     /** Hur länge en läsning eller villkorad skrivning som kräver servern väntar innan den blir `Offline`. */
-    private val serverWait: Duration = SERVER_WAIT
+    private val serverWait: Duration = SERVER_WAIT,
+    /** Gränsen för listfrågor – en för appen, delad av alla samlingar. */
+    private val listLimit: ListLimit = ListLimit()
 ) : EntityCollection<T> {
     /** Hämtas vid varje anrop – instansen byts när cachen tömts (utloggningen). */
     private val db: FirebaseFirestore get() = firestore.db
 
     override fun observe(): Flow<List<T>> = scope.uid.flatMapLatest { uid ->
         val ref = refOrNull(uid) ?: return@flatMapLatest emptyFlow()
-        ref.counted().map(::decodeList)
+        ref.limited().counted().map(::decodeList)
     }.guarded().catch { throw firestoreError(it) }
 
     override fun observe(id: String): Flow<T?> = scope.uid.flatMapLatest { uid ->
@@ -111,7 +117,7 @@ class FirestoreCollection<T : Identified>(
         ref().between(field, from, to).counted().map { Snapshot(decodeList(it), it.metadata.isFromCache) }
     }
 
-    private fun CollectionReference.between(field: String, from: Any, to: Any): Query = whereGreaterThanOrEqualTo(field, from).whereLessThanOrEqualTo(field, to)
+    private fun CollectionReference.between(field: String, from: Any, to: Any): Query = whereGreaterThanOrEqualTo(field, from).whereLessThanOrEqualTo(field, to).limited()
 
     /**
      * Täckningen hämtas med `get(Source.SERVER)` (debiteras per dokument) för flödets konto och läggs bara i cachen – den
@@ -128,9 +134,10 @@ class FirestoreCollection<T : Identified>(
         fetch = { uid, start, until ->
             suspendRunCatching(::firestoreError) {
                 val ref = db.collection(path(uid))
-                val query = if (until == null) ref.whereGreaterThanOrEqualTo(field, date(start)) else ref.between(field, date(start), date(until))
+                val query = if (until == null) ref.whereGreaterThanOrEqualTo(field, date(start)).limited() else ref.between(field, date(start), date(until))
                 brake?.ensureOpen()
-                query.get(Source.SERVER).await().also { brake?.countReads(maxOf(1, it.size())) }
+                // Läggs bara i cachen, men ett svar vid gränsen betyder att cachen saknar dokument.
+                query.get(Source.SERVER).await().also { brake?.countReads(maxOf(1, it.size())) }.also { listLimit.record(name, it.size()) }
             }.getOrThrow()
         },
         cache = { uid -> refOrNull(uid)?.between(field, date(from), date(to))?.cacheSnapshots()?.map(::decodeList) ?: emptyFlow() }
@@ -158,7 +165,7 @@ class FirestoreCollection<T : Identified>(
 
     override suspend fun getAll(): Result<List<T>> = suspendRunCatching(::firestoreError) {
         brake?.ensureOpen()
-        ref().get().await().also { if (!it.metadata.isFromCache) brake?.countReads(maxOf(1, it.size())) }.documents.map { decode(it.id, it.data.orEmpty()) }
+        ref().limited().get().await().also { if (!it.metadata.isFromCache) brake?.countReads(maxOf(1, it.size())) }.also { listLimit.record(name, it.size()) }.documents.map { decode(it.id, it.data.orEmpty()) }
     }
 
     override suspend fun upsert(item: T): Result<Unit> = write { ref ->
@@ -171,16 +178,16 @@ class FirestoreCollection<T : Identified>(
     }
 
     override suspend fun cached(): Result<List<T>> = firstFromCache(::firestoreError) {
-        ref().counted().map { Snapshot(decodeList(it), it.metadata.isFromCache) }
+        ref().limited().counted().map { Snapshot(decodeList(it), it.metadata.isFromCache) }
     }
 
     override suspend fun cached(id: String): Result<T?> = firstFromCache(::firestoreError, { it.isDocumentAnswer() }) {
         ref().document(id).snapshots().onEach { if (!it.metadata.isFromCache) brake?.countReads(1) }.map { Snapshot(decodeDocument(it), it.metadata.isFromCache) }
     }
 
-    override suspend fun confirmedFrom(field: String, from: Any): Result<List<T>> = fromServer { ref().whereGreaterThanOrEqualTo(field, from) }
+    override suspend fun confirmedFrom(field: String, from: Any): Result<List<T>> = fromServer { ref().whereGreaterThanOrEqualTo(field, from).limited() }
 
-    override suspend fun confirmed(): Result<List<T>> = fromServer { ref() }
+    override suspend fun confirmed(): Result<List<T>> = fromServer { ref().limited() }
 
     override suspend fun confirmed(id: String): Result<T?> = suspendRunCatching(::firestoreError) {
         brake?.ensureOpen()
@@ -309,7 +316,14 @@ class FirestoreCollection<T : Identified>(
 
     private fun encode(item: T) = toFirestore(prepareForWrite(codec.encode(item), clock.now()))
 
-    private fun decodeList(snapshot: QuerySnapshot) = sortForList(snapshot.documents.map { decode(it.id, it.data.orEmpty()) })
+    /** Varje listsvar går hit (utom [getAll], som inte sorterar): ett svar vid gränsen noteras i [listLimit]. */
+    private fun decodeList(snapshot: QuerySnapshot): List<T> {
+        listLimit.record(name, snapshot.size())
+        return sortForList(snapshot.documents.map { decode(it.id, it.data.orEmpty()) })
+    }
+
+    /** Gränsen som rules kräver på varje listfråga. */
+    private fun Query.limited(): Query = limit(listLimit.max.toLong())
 
     private fun decodeDocument(doc: DocumentSnapshot) = doc.data?.let { decode(doc.id, it) }
 

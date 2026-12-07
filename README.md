@@ -6,13 +6,13 @@ appens eget: modeller, codecs, rules och `db.config.json`.
 
 | Del | Var | Vad |
 |---|---|---|
-| `se.kodhast.db:db-core` | `android/db-core` | Ren Kotlin: `EntityCollection`, `DocCodec` och fälthjälpare, `SchemaPolicy`, `DbPaths`, `DocumentRules`, `SafeIds`, historikläget, `CallBrake` (spärren) |
+| `se.kodhast.db:db-core` | `android/db-core` | Ren Kotlin: `EntityCollection`, `DocCodec` och fälthjälpare, `SchemaPolicy`, `DbPaths`, `DocumentRules`, `SafeIds`, historikläget, `CallBrake` (spärren), `ListLimit` (listgränsen) |
 | `se.kodhast.db:db-firestore` | `android/db-firestore` | `FirestoreCollection`, `FirestoreCollections`, `FirestoreInstance.forDatabase`, felmappning, synkläge, råa dokument |
 | `se.kodhast.db:db-testing` | `android/db-testing` | `FakeCollections`, `CollectionContract` (samma kontrakt mot fake och emulator), testhjälpare |
-| `@kodhast/db/web` | `web/src` | TypeScript: `openDatabase`, `userCollection`, `CallBrake`, `SchemaPolicy`, `DbPaths`, toleranta fält |
+| `@kodhast/db/web` | `web/src` | TypeScript: `openDatabase`, `userCollection`, `CallBrake`, `ListLimit`, `SchemaPolicy`, `DbPaths`, toleranta fält |
 | `kodhast-db`, `@kodhast/db/tools` | `tools/` | get, query, stats, export, import, compare, write-credentials – styrda av appens `db.config.json` |
 
-Version: **0.1.0** (`android/gradle.properties` och `package.json` hålls lika).
+Version: **0.2.0** (`android/gradle.properties` och `package.json` hålls lika).
 
 ## Spärren mot för många anrop
 
@@ -20,6 +20,15 @@ Version: **0.1.0** (`android/gradle.properties` och `package.json` hålls lika).
 dygn som standard – stängs lyssnarna, nya anrop ger `TooManyCalls`/`too-many-calls` och `tripped` blir satt, så att
 appen kan visa en banderoll. Den står kvar tills appen startas om eller `reset()` anropas. Import och flytt får en egen
 instans med `Limits.BULK`/`BULK_LIMITS` (20 000 / 200 000), så att de aldrig löser ut appens spärr.
+
+## Listgränsen
+
+Varje listfråga (lyssnare, `getAll`/`list`, intervall och historik) har `limit(10 000)`, och apparnas `firestore.rules`
+nekar en listfråga utan gräns eller med en högre (`request.query.limit <= 10000`), så att en bugg inte kan läsa
+obegränsat. Appen läser hela samlingar, så ett svar som når gränsen kan sakna dokument: `ListLimit` (Kotlin och TS, en
+instans per app som spärren) sätter då `reached` med samlingens namn och antalet – aldrig värden – och appen visar en
+varning i stället för att tyst visa för lite. Exporten (`FirestoreRawDocuments.collection`) läser i sidor och kapas
+aldrig. Verktygen går via `firebase-admin`, som inte omfattas av rules.
 
 ## Android
 
@@ -30,27 +39,29 @@ maven {
     credentials { username = "x"; password = providers.environmentVariable("GPR_TOKEN").get() }
 }
 // app/build.gradle.kts
-implementation("se.kodhast.db:db-firestore:0.1.0")
-testImplementation("se.kodhast.db:db-testing:0.1.0")
+implementation("se.kodhast.db:db-firestore:0.2.0")
+testImplementation("se.kodhast.db:db-testing:0.2.0")
 ```
 
 ```kotlin
 val firestore = FirestoreInstance.forDatabase(Dispatchers.IO, databaseId = "fonder")
 val brake = CallBrake()
-val collections = FirestoreCollections(firestore, userScope, FirestoreSyncStatus(appScope), Clock.System, schema, brake, coverage)
+val listLimit = ListLimit() // listLimit.reached → varningen
+val collections = FirestoreCollections(firestore, userScope, FirestoreSyncStatus(appScope), Clock.System, schema, brake, coverage, listLimit)
 val funds = collections.userCollection(DbPaths(), FundCodec, "funds")
 ```
 
 ## Webben
 
 ```json
-"dependencies": { "@kodhast/db": "github:Kodhast/db#v0.1.0", "firebase": "^13.4.0" }
+"dependencies": { "@kodhast/db": "github:Kodhast/db#v0.2.0", "firebase": "^13.4.0" }
 ```
 
 ```ts
-import { CallBrake, DbPaths, openDatabase, userCollection } from '@kodhast/db/web';
+import { CallBrake, DbPaths, ListLimit, openDatabase, userCollection } from '@kodhast/db/web';
 const db = openDatabase(app, 'tidrapporten');
-const funds = userCollection(new DbPaths(), 'funds', { db, codec: FundCodec, brake: new CallBrake() });
+const listLimit = new ListLimit(); // listLimit.subscribe(visaVarning)
+const funds = userCollection(new DbPaths(), 'funds', { db, codec: FundCodec, brake: new CallBrake(), listLimit });
 const stop = funds.watch(uid, setFunds, showError);
 ```
 

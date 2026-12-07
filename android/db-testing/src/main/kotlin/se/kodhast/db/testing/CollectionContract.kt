@@ -23,6 +23,7 @@ import se.kodhast.db.data.CallBrake
 import se.kodhast.db.data.DataError
 import se.kodhast.db.data.EntityCollection
 import se.kodhast.db.data.FieldMerge
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.data.TargetExists
 import se.kodhast.db.data.dataError
 import se.kodhast.db.data.signedIn
@@ -53,8 +54,11 @@ abstract class CollectionContract {
         /** Tiden samlingarnas klocka anger. */
         val now: Instant
 
-        /** En samling med samlingarnas regler, som `CollectionSource` skapar dem i appen; [brake] = spärren mot för många anrop. */
-        fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake? = null): EntityCollection<T>
+        /**
+         * En samling med samlingarnas regler, som `CollectionSource` skapar dem i appen; [brake] = spärren mot för många
+         * anrop, [listLimit] = listgränsen (`null` = standardgränsen).
+         */
+        fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake? = null, listLimit: ListLimit? = null): EntityCollection<T>
 
         /** Skriver ett dokument som det är, som en annan appversion skulle göra. */
         suspend fun writeRaw(path: String, id: String, doc: Doc)
@@ -110,7 +114,7 @@ abstract class CollectionContract {
 
     private fun option(id: String, name: String = "", sortOrder: Int = 0) = Tag(id, name, sortOrder = sortOrder)
 
-    private fun <T : Identified> userCollection(codec: DocCodec<T>, name: String, brake: CallBrake? = null) = env.collection(codec, name, { uid -> paths.collection(signedIn(uid), name) }, brake)
+    private fun <T : Identified> userCollection(codec: DocCodec<T>, name: String, brake: CallBrake? = null, listLimit: ListLimit? = null) = env.collection(codec, name, { uid -> paths.collection(signedIn(uid), name) }, brake, listLimit)
 
     @Test
     fun upsert_syns_i_observe_sorterat_pa_sortOrder() = contract {
@@ -652,6 +656,25 @@ abstract class CollectionContract {
     }
 
     @Test
+    fun listsvar_kapas_vid_gransen_och_varnar_med_samlingen() = contract {
+        val limit = ListLimit(max = LIST_LIMIT)
+        val limited = userCollection(ItemCodec, ITEMS, listLimit = limit)
+        repeat(LIST_LIMIT - 1) { limited.upsert(Item("i$it", "Post $it")).getOrThrow() }
+        limited.awaitWrites().getOrThrow()
+        assertEquals(LIST_LIMIT - 1, limited.confirmed().getOrThrow().size)
+        assertEquals(LIST_LIMIT - 1, limited.observe().first().size)
+        assertNull(limit.reached.value, "under gränsen ingen varning")
+
+        repeat(2) { limited.upsert(Item("j$it", "Post $it")).getOrThrow() }
+        limited.awaitWrites().getOrThrow()
+        assertEquals(listOf("i0", "i1", "j0"), limited.confirmed().getOrThrow().map { it.id }.sorted(), "svaret är de första i id-ordning")
+        assertEquals(ListLimit.Reached(ITEMS, LIST_LIMIT, LIST_LIMIT), limit.reached.value)
+        assertEquals(LIST_LIMIT, limited.getAll().getOrThrow().size)
+        assertEquals(LIST_LIMIT, limited.observe().first().size)
+        assertEquals("j1", limited.get("j1").getOrThrow()?.id, "ett enskilt dokument nås ändå")
+    }
+
+    @Test
     fun newId_ger_unika_slumpade_id() = contract {
         val ids = List(50) { recipes.newId() }.toSet()
         assertEquals(50, ids.size)
@@ -664,6 +687,9 @@ abstract class CollectionContract {
 
         /** Spärrens gräns i testet: långt under en riktig, så att den löser ut efter några anrop. */
         const val LIMIT = 6
+
+        /** Listgränsen i testet ([ListLimit]): några dokument i stället för tiotusen. */
+        const val LIST_LIMIT = 3
 
         /** Planens upprepning i dokumentet ([PlanCodec]). */
         const val SCHEDULE = PlanCodec.SCHEDULE

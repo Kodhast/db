@@ -4,5 +4,6 @@ export { MAX_BATCH, UserCollection, userCollection, type Codec, type CollectionO
 export { DEFAULT_DATABASE, openDatabase, type DatabaseOptions } from './database.ts';
 export { DbError, dbError, type DbErrorCode } from './errors.ts';
 export * from './fields.ts';
+export { LIST_LIMIT, ListLimit, type LimitReached } from './limit.ts';
 export { DbPaths } from './paths.ts';
 export { SCHEMA_FIELD, SchemaPolicy } from './schema.ts';

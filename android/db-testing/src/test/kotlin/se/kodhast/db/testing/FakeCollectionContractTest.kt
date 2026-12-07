@@ -1,6 +1,7 @@
 package se.kodhast.db.testing
 
 import se.kodhast.db.data.CallBrake
+import se.kodhast.db.data.ListLimit
 import se.kodhast.db.schema.Doc
 import se.kodhast.db.schema.DocCodec
 import se.kodhast.db.schema.Identified
@@ -15,7 +16,10 @@ class FakeCollectionContractTest : CollectionContract() {
         override val uid = scope.uid.value!!
         override val now = clock.instant
 
-        override fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake?) = factory.collection(codec, name, path).also { if (brake != null) factory.store.brake = brake }
+        override fun <T : Identified> collection(codec: DocCodec<T>, name: String, path: (uid: String?) -> String, brake: CallBrake?, listLimit: ListLimit?) = factory.collection(codec, name, path).also {
+            if (brake != null) factory.store.brake = brake
+            if (listLimit != null) factory.store.listLimit = listLimit
+        }
 
         override suspend fun writeRaw(path: String, id: String, doc: Doc) = factory.store.set(path, id, doc, merge = false)
 

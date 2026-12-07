@@ -14,7 +14,7 @@ interface RawDocuments {
     /** Dokumentet på [path], eller `null` om det inte finns. */
     suspend fun document(path: String): Doc?
 
-    /** Dokumenten i samlingen [path], per ID. */
+    /** Alla dokumenten i samlingen [path], per ID – aldrig kapade av listgränsen ([ListLimit]). */
     suspend fun collection(path: String): Map<String, Doc>
 
     /**
