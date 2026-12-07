@@ -1,0 +1,73 @@
+# Kontraktstestet för FirestoreCollection på Android-emulator mot Firebase-emulatorn (projekt demo-db, namngiven
+# databas testdb) – aldrig mot en riktig databas. I PR:er som rör koden det testar (ci.yml) och på begäran.
+name: Instrumenttester
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  instrumented:
+    name: instrumented
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Emulatorn behöver ~7 GB för sin datadisk; ta bort förinstallerade verktyg som aldrig används.
+      - name: Frigör disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/android/sdk/ndk /usr/local/share/boost
+          df -h / | tail -n1
+
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-android
+      - uses: ./.github/actions/setup-node
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Egen gräns under jobbets 30 minuter: ett test som hänger fäller steget, så att rapporten hinner köras.
+      - name: Kontraktstestet (API 36)
+        timeout-minutes: 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          disk-size: 4G
+          emulator-options: -no-window -no-boot-anim -no-snapshot -camera-back none -gpu swiftshader_indirect
+          script: npx firebase emulators:exec --config emulator/firebase.json --only firestore,auth --project demo-db "cd android && ./gradlew --configuration-cache :db-firestore:connectedDebugAndroidTest"
+
+      - name: Fallerade tester
+        if: failure()
+        shell: python3 {0}
+        run: |
+          import glob, os, xml.etree.ElementTree as ET
+          lines = []
+          for path in glob.glob('android/db-firestore/build/outputs/androidTest-results/connected/**/*.xml', recursive=True):
+              for case in ET.parse(path).iter('testcase'):
+                  for bad in case.findall('failure') + case.findall('error'):
+                      name = f"{case.get('classname')}.{case.get('name')}"
+                      print(f"::error title=Instrumenttest::{name}")
+                      detail = (bad.text or bad.get('message') or '').strip().splitlines()[:25]
+                      print('\n'.join(detail))
+                      lines += [f"### {name}", "```", *detail, "```"]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n'.join(lines or ['Inga testresultat hittades.']) + '\n')
+
+      - name: Testrapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumenttester
+          path: |
+            android/db-firestore/build/reports/androidTests/connected/
+            android/db-firestore/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore

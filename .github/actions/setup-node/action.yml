@@ -1,0 +1,28 @@
+name: Förbered Node och Firebase-emulatorn
+description: >-
+  Node 22 med npm-cache, beroendena (npm ci, utan installationsskript), Java 21 för Firebase-emulatorn och cache för
+  emulatorns nedladdningar. Gemensamt för node-jobbet och instrumenttesterna.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+
+    - name: Beroenden
+      shell: bash
+      run: npm ci --ignore-scripts
+
+    - name: Java 21 (firebase-tools 15 kräver minst 21 för emulatorn)
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Cache för Firebase-emulatorn
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/firebase/emulators
+        key: firebase-emulators-${{ hashFiles('package-lock.json') }}
