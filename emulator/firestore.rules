@@ -2,17 +2,25 @@ rules_version = '2';
 
 // Bibliotekets testregler (emulatorn, projekt demo-db, databas testdb): bara ägaren läser och skriver under
 // users/{uid}. Apparnas riktiga rules med fältkontroller ligger i varje app-repo och deployas till appens egen databas.
+// Listfrågor nekas utan gräns eller med en gräns över 10 000 (ListLimit), som i apparna – så att testerna mot emulatorn
+// bevisar att varje fråga i biblioteket bär en gräns.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    function limitedList() {
+      return request.query.limit != null && request.query.limit <= 10000;
+    }
+
     match /users/{uid} {
-      allow read, write: if isOwner(uid);
+      allow get, write: if isOwner(uid);
+      allow list: if isOwner(uid) && limitedList();
 
       match /{document=**} {
-        allow read, write: if isOwner(uid);
+        allow get, write: if isOwner(uid);
+        allow list: if isOwner(uid) && limitedList();
       }
     }
   }

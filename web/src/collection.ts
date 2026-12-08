@@ -1,21 +1,26 @@
 // En samling under användaren – webbens motsvarighet till FirestoreCollection i Kotlin: codec, databas-id via
-// Firestore-instansen, spärren mot för många anrop och dataformatets skrivspärr. Fel mappas en gång till DbError.
+// Firestore-instansen, spärren mot för många anrop, listgränsen och dataformatets skrivspärr. Fel mappas en gång till
+// DbError.
 import {
 	collection,
 	deleteDoc,
 	doc,
 	getDoc,
 	getDocs,
+	limit,
 	onSnapshot,
+	query,
 	setDoc,
 	writeBatch,
 	type DocumentData,
 	type Firestore,
+	type Query,
 	type QuerySnapshot,
 	type Unsubscribe
 } from 'firebase/firestore';
 import type { CallBrake } from './brake.ts';
 import { DbError, dbError } from './errors.ts';
+import { ListLimit } from './limit.ts';
 import type { DbPaths } from './paths.ts';
 
 /** Ett värde med id – id:t står i sökvägen, inte i dokumentet. */
@@ -39,15 +44,19 @@ export interface CollectionOptions<T> {
 	codec: Codec<T>;
 	/** Appens spärr, delad av alla samlingar; utelämnad = ingen spärr. */
 	brake?: CallBrake;
+	/** Appens listgräns, delad av alla samlingar; utelämnad = standardgränsen utan någon som ser varningen. */
+	listLimit?: ListLimit;
 	/** Körs före varje skrivning; kastar t.ex. 'update-required' (SchemaPolicy.ensureWritable). */
 	beforeWrite?: () => void;
 }
 
 export class UserCollection<T extends Identified> {
 	private readonly options: CollectionOptions<T>;
+	private readonly listLimit: ListLimit;
 
 	constructor(options: CollectionOptions<T>) {
 		this.options = options;
+		this.listLimit = options.listLimit ?? new ListLimit();
 	}
 
 	/** Samlingens sökväg för [uid]; 'not-signed-in' utan uid. */
@@ -58,14 +67,15 @@ export class UserCollection<T extends Identified> {
 
 	/**
 	 * Lyssnar på hela samlingen. Första svaret från servern debiteras per dokument (minst ett), därefter per ändring;
-	 * svar ur cachen kostar inget. När spärren löser ut stängs lyssnaren och [onError] får 'too-many-calls'.
+	 * svar ur cachen kostar inget. När spärren löser ut stängs lyssnaren och [onError] får 'too-many-calls'. Som varje
+	 * listfråga har den listgränsen; ett svar som når den noteras i `listLimit`.
 	 */
 	watch(uid: string, onNext: (values: T[]) => void, onError: (error: DbError) => void): Unsubscribe {
 		const { brake } = this.options;
 		let billed = false;
 		return this.guarded(onError, (fail) =>
 			onSnapshot(
-				collection(this.options.db, this.path(uid)),
+				this.listQuery(uid),
 				{ includeMetadataChanges: false },
 				(snapshot) => {
 					try {
@@ -77,7 +87,7 @@ export class UserCollection<T extends Identified> {
 						fail(error);
 						return;
 					}
-					onNext(this.decodeAll(snapshot));
+					onNext(this.decodeAll(uid, snapshot));
 				},
 				fail
 			)
@@ -118,9 +128,9 @@ export class UserCollection<T extends Identified> {
 	/** Hela samlingen en gång. */
 	async list(uid: string): Promise<T[]> {
 		return this.call(async () => {
-			const snapshot = await getDocs(collection(this.options.db, this.path(uid)));
+			const snapshot = await getDocs(this.listQuery(uid));
 			if (!snapshot.metadata.fromCache) this.options.brake?.countReads(Math.max(1, snapshot.size));
-			return this.decodeAll(snapshot);
+			return this.decodeAll(uid, snapshot);
 		});
 	}
 
@@ -158,7 +168,14 @@ export class UserCollection<T extends Identified> {
 		}
 	}
 
-	private decodeAll(snapshot: QuerySnapshot): T[] {
+	/** Hela samlingen med gränsen som rules kräver på varje listfråga. */
+	private listQuery(uid: string): Query {
+		return query(collection(this.options.db, this.path(uid)), limit(this.listLimit.max));
+	}
+
+	/** Varje listsvar går hit: ett svar vid gränsen noteras med samlingens namn (sökvägens sista del). */
+	private decodeAll(uid: string, snapshot: QuerySnapshot): T[] {
+		this.listLimit.record(this.path(uid).split('/').at(-1) ?? '', snapshot.size);
 		return snapshot.docs.map((d) => this.options.codec.fromData(d.id, d.data()));
 	}
 

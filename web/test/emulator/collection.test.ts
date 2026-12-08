@@ -3,12 +3,13 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth';
-import { doc, getDoc, setDoc, terminate, type DocumentData, type Firestore } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, terminate, type DocumentData, type Firestore } from 'firebase/firestore';
 import { CallBrake } from '../../src/brake.ts';
 import { userCollection, type Codec } from '../../src/collection.ts';
 import { openDatabase } from '../../src/database.ts';
 import { DbError } from '../../src/errors.ts';
 import { num, str } from '../../src/fields.ts';
+import { ListLimit } from '../../src/limit.ts';
 import { DbPaths } from '../../src/paths.ts';
 import { SchemaPolicy } from '../../src/schema.ts';
 
@@ -106,6 +107,22 @@ test('spärren stänger lyssnaren och vägrar skrivningar när den löst ut', as
 	assert.equal((await closed).code, 'too-many-calls');
 	assert.equal(brake.tripped?.limit, 6);
 	await assert.rejects(braked.get(uid, 'a'), (e) => e instanceof DbError && e.code === 'too-many-calls');
+});
+
+test('listsvar kapas vid gränsen och varnar med samlingen; rules nekar en lista utan gräns', async () => {
+	const listLimit = new ListLimit(3);
+	const limited = userCollection(paths, 'limited', { db, codec: FundCodec, listLimit });
+	await limited.batch(uid, ['a', 'b'].map((id) => ({ id, name: id, units: 1 })));
+	assert.equal((await limited.list(uid)).length, 2);
+	assert.equal(listLimit.reached, null, 'under gränsen ingen varning');
+
+	await limited.batch(uid, ['c', 'd'].map((id) => ({ id, name: id, units: 1 })));
+	assert.deepEqual((await limited.list(uid)).map((f) => f.id), ['a', 'b', 'c'], 'de första i id-ordning');
+	assert.deepEqual(listLimit.reached, { collection: 'limited', count: 3, limit: 3 });
+	const seen = await nextValue<Fund[]>((n, e) => limited.watch(uid, n, e), (list) => list.length === 3);
+	assert.equal(seen.length, 3);
+
+	await assert.rejects(getDocs(collection(db, paths.collection(uid, 'limited'))), (e: { code?: string }) => e.code === 'permission-denied');
 });
 
 test('nyare data än appen: inget skrivs', async () => {
